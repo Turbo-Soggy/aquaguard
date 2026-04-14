@@ -1,0 +1,72 @@
+{
+  "total_records": 5000,
+  "potable_pct": 57.14,
+  "non_potable_pct": 42.86,
+  "anomaly_rate": 21.98,
+  "sensor_error_rate": 4.9,
+  "feature_stats": {
+    "ph": {
+      "mean": 6.7288,
+      "std": 1.0335,
+      "min": 1.8027,
+      "max": 10.108,
+      "who_violations": 1627
+    },
+    "hardness": {
+      "mean": 194.4098,
+      "std": 39.6109,
+      "min": 54.9937,
+      "max": 373.0633,
+      "who_violations": 0
+    },
+    "solids": {
+      "mean": 17185.7491,
+      "std": 5984.7913,
+      "min": 1280.1694,
+      "max": 45205.6438,
+      "who_violations": 0
+    },
+    "chloramines": {
+      "mean": 4.1095,
+      "std": 1.5968,
+      "min": 0.1288,
+      "max": 11.0787,
+      "who_violations": 2182
+    },
+    "sulfate": {
+      "mean": 332.4213,
+      "std": 70.2338,
+      "min": 147.7268,
+      "max": 611.6096,
+      "who_violations": 0
+    },
+    "conductivity": {
+      "mean": 399.8083,
+      "std": 95.2967,
+      "min": 138.9887,
+      "max": 730.9427,
+      "who_violations": 0
+    },
+    "organic_carbon": {
+      "mean": 15.2776,
+      "std": 4.8482,
+      "min": 3.2332,
+      "max": 36.3016,
+      "who_violations": 0
+    },
+    "trihalomethanes": {
+      "mean": 70.0136,
+      "std": 26.5934,
+      "min": 0.0,
+      "max": 223.5613,
+      "who_violations": 1475
+    },
+    "turbidity": {
+      "mean": 3.6292,
+      "std": 1.9569,
+      "min": 0.0,
+      "max": 16.7281,
+      "who_violations": 1635
+    }
+  }
+}

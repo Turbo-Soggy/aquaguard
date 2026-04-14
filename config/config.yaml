@@ -1,0 +1,97 @@
+aws:
+  region: us-east-1
+  account_id: "${AWS_ACCOUNT_ID}"
+
+  s3:
+    raw_bucket: aquaguard-raw-data
+    processed_bucket: aquaguard-processed-data
+    model_bucket: aquaguard-ml-models
+    prefix:
+      raw: water-quality/raw/
+      processed: water-quality/processed/
+      models: sagemaker/water-quality/
+
+  kinesis:
+    stream_name: aquaguard-water-sensors
+    shard_count: 2
+
+  lambda:
+    data_processor:
+      function_name: aquaguard-data-processor
+      memory: 512
+      timeout: 300
+    alert_trigger:
+      function_name: aquaguard-alert-trigger
+      memory: 256
+      timeout: 60
+
+  glue:
+    database: aquaguard_db
+    table: water_quality_processed
+    job_name: aquaguard-etl-job
+    crawler_name: aquaguard-crawler
+
+  sagemaker:
+    instance_type_training: ml.m5.xlarge
+    instance_type_inference: ml.t2.medium
+    endpoint_name: aquaguard-water-quality-endpoint
+    model_name: aquaguard-xgboost-v1
+
+  sns:
+    alert_topic: aquaguard-alerts
+
+  cloudwatch:
+    log_group: /aquaguard/pipeline
+    metrics_namespace: AquaGuard/WaterQuality
+
+  dynamodb:
+    predictions_table: aquaguard-predictions
+    alerts_table: aquaguard-alerts
+
+data:
+  features:
+    - ph
+    - hardness
+    - solids
+    - chloramines
+    - sulfate
+    - conductivity
+    - organic_carbon
+    - trihalomethanes
+    - turbidity
+  target: potability
+  thresholds:
+    ph:
+      min: 6.5
+      max: 8.5
+    turbidity:
+      max: 4.0
+    chloramines:
+      max: 4.0
+    conductivity:
+      max: 400
+    trihalomethanes:
+      max: 80
+
+ml:
+  test_size: 0.2
+  random_state: 42
+  models:
+    - xgboost
+    - random_forest
+    - logistic_regression
+  xgboost:
+    max_depth: 6
+    n_estimators: 200
+    learning_rate: 0.05
+    subsample: 0.8
+
+monitoring:
+  anomaly_threshold: 3.0
+  alert_cooldown_minutes: 15
+  dashboard_refresh_seconds: 30
+
+app:
+  host: 0.0.0.0
+  port: 8501
+  title: AquaGuard - Water Quality Analytics

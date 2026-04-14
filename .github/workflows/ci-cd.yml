@@ -1,0 +1,214 @@
+name: AquaGuard CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  AWS_REGION:       us-east-1
+  ECR_REPOSITORY:   aquaguard-etl
+  LAMBDA_PROCESSOR: aquaguard-data-processor
+  LAMBDA_ALERT:     aquaguard-alert-trigger
+  IMAGE_TAG:        ${{ github.sha }}
+
+# ─────────────────────────────────────────────────────────────────────────────
+jobs:
+
+  # ── Job 1: Lint & Unit Tests ──────────────────────────────────────────────
+  lint-and-test:
+    name: Lint & Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install flake8 pytest pytest-cov
+
+      - name: Lint with flake8
+        run: |
+          flake8 . \
+            --count \
+            --max-line-length=110 \
+            --extend-ignore=E203,W503,E221,E127,E231,E271,E272,E701 \
+            --exclude=.git,__pycache__,.venv,etl/glue_etl_job.py
+
+      - name: Run unit tests
+        run: |
+          pytest tests/ -v \
+            --cov=. \
+            --cov-report=xml \
+            --cov-report=term-missing \
+            --ignore=etl/glue_etl_job.py
+        env:
+          PYTHONPATH: .
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v4
+        with:
+          files: ./coverage.xml
+          fail_ci_if_error: false
+
+  # ── Job 2: Build & Push Docker Image to ECR ───────────────────────────────
+  build-and-push:
+    name: Build & Push Docker Image
+    runs-on: ubuntu-latest
+    needs: lint-and-test
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region:     ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, tag, and push image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker build \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:latest \
+            -f etl/Dockerfile .
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+
+  # ── Job 3: Deploy Lambda Functions ────────────────────────────────────────
+  deploy-lambdas:
+    name: Deploy Lambda Functions
+    runs-on: ubuntu-latest
+    needs: build-and-push
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region:     ${{ env.AWS_REGION }}
+
+      - name: Package & deploy data-processor Lambda
+        run: |
+          cd lambda/data_processor
+          pip install boto3 numpy -t package/ -q
+          cp handler.py package/
+          cd package && zip -r ../data_processor.zip . -q
+          cd ../..
+          aws lambda update-function-code \
+            --function-name $LAMBDA_PROCESSOR \
+            --zip-file fileb://lambda/data_processor/data_processor.zip \
+            --region $AWS_REGION
+
+      - name: Package & deploy alert-trigger Lambda
+        run: |
+          cd lambda/alert_trigger
+          pip install boto3 -t package/ -q
+          cp handler.py package/
+          cd package && zip -r ../alert_trigger.zip . -q
+          cd ../..
+          aws lambda update-function-code \
+            --function-name $LAMBDA_ALERT \
+            --zip-file fileb://lambda/alert_trigger/alert_trigger.zip \
+            --region $AWS_REGION
+
+      - name: Wait for Lambda updates to complete
+        run: |
+          aws lambda wait function-updated \
+            --function-name $LAMBDA_PROCESSOR --region $AWS_REGION
+          aws lambda wait function-updated \
+            --function-name $LAMBDA_ALERT --region $AWS_REGION
+
+  # ── Job 4: Integration Smoke Test ─────────────────────────────────────────
+  integration-test:
+    name: Integration Smoke Test
+    runs-on: ubuntu-latest
+    needs: deploy-lambdas
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region:     ${{ env.AWS_REGION }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install test deps
+        run: pip install boto3
+
+      - name: Invoke data-processor Lambda (smoke test)
+        run: |
+          python - <<'EOF'
+          import boto3, json, base64, sys
+
+          client  = boto3.client("lambda", region_name="us-east-1")
+          payload = {
+              "Records": [{
+                  "kinesis": {
+                      "data": base64.b64encode(json.dumps({
+                          "record_id":       "SMOKE-TEST-001",
+                          "timestamp":       "2026-04-10T00:00:00Z",
+                          "sensor_id":       "SENSOR-001",
+                          "zone":            "ZONE-01",
+                          "ph":              7.2,
+                          "hardness":        185.0,
+                          "solids":          14000.0,
+                          "chloramines":     3.2,
+                          "sulfate":         300.0,
+                          "conductivity":    350.0,
+                          "organic_carbon":  13.0,
+                          "trihalomethanes": 55.0,
+                          "turbidity":       2.5,
+                          "data_quality":    "GOOD",
+                      }).encode()).decode()
+                  }
+              }]
+          }
+          resp   = client.invoke(
+              FunctionName="aquaguard-data-processor",
+              InvocationType="RequestResponse",
+              Payload=json.dumps(payload),
+          )
+          result = json.loads(resp["Payload"].read())
+          print("Lambda response:", result)
+          if result.get("errors", 0) != 0:
+              print("SMOKE TEST FAILED:", result)
+              sys.exit(1)
+          print("Smoke test passed.")
+          EOF
